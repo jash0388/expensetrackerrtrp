@@ -17,6 +17,11 @@
         .badge-success { background: #e8fff6; color: #00d68f; }
         .badge-danger { background: #fff0f3; color: #ff3d71; }
         .glass-card { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+        .statement-table { width: 100%; border-collapse: separate; border-spacing: 0 8px; }
+        .statement-table th { text-align: left; padding: 12px; font-size: 10px; color: var(--gray-400); text-transform: uppercase; }
+        .statement-table td { padding: 16px 12px; background: white; border-top: 1px solid var(--gray-100); border-bottom: 1px solid var(--gray-100); }
+        .statement-table tr td:first-child { border-left: 1px solid var(--gray-100); border-radius: 12px 0 0 12px; }
+        .statement-table tr td:last-child { border-right: 1px solid var(--gray-100); border-radius: 0 12px 12px 0; }
     </style>
     <style>
         :root {
@@ -824,10 +829,11 @@
                     <div class="stat-val" id="totalExpenses">Rs.0.00</div>
                     <div class="stat-label">Total Expenses</div>
                 </div>
-                <div class="stat-card">
-                    <div class="stat-icon warning"><i class="fas fa-chart-line"></i></div>
-                    <div class="stat-val" id="savingsRate">0%</div>
-                    <div class="stat-label">Savings Rate</div>
+                <div class="stat-card" style="background: var(--dark); color: white; border: none; position: relative; overflow: hidden;">
+                    <div class="stat-icon" style="background: rgba(255,255,255,0.1); color: white;"><i class="fas fa-university"></i></div>
+                    <div class="stat-val" id="runningLiveBalance">Rs.0.00</div>
+                    <div class="stat-label" style="color: rgba(255,255,255,0.6);">Live Est. Balance</div>
+                    <button onclick="setInitialBalance()" style="position: absolute; top: 12px; right: 12px; background: none; border: none; color: var(--primary); cursor: pointer; font-size: 12px;"><i class="fas fa-edit"></i></button>
                 </div>
             </section>
 
@@ -932,12 +938,15 @@
                     </div>
                 </aside>
                 <section class="panel">
-                    <div class="panel-header">
-                        <h3><i class="fas fa-stream"></i> History</h3>
+                    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
+                        <h3><i class="fas fa-receipt"></i> Live Statement</h3>
+                        <button class="badge badge-success" style="border: none; cursor: pointer;" onclick="exportToCSV()">
+                            <i class="fas fa-file-invoice"></i> Download PDF
+                        </button>
                     </div>
                     <div class="panel-body">
                         <div class="search-container"><i class="fas fa-search"></i><input type="text" id="searchTerm"
-                                placeholder="Search transactions..." oninput="renderExpenses()"></div>
+                                placeholder="Search statement..." oninput="renderExpenses()"></div>
                         <div id="expensesList"></div>
                     </div>
                 </section>
@@ -1011,13 +1020,15 @@
         window.supabaseClient = _supabase; 
         const sb = _supabase;
 
-        let currentUser = null; let expenses = []; let categoryChart = null; let cashFlowChart = null; let monthlyBudget = 0;
+        let currentUser = null; let expenses = []; let categoryChart = null; let cashFlowChart = null; let monthlyBudget = 0; let openingBalance = 0;
         
         async function checkSession() {
             const { data: { session } } = await sb.auth.getSession();
             if (session) {
-                const { data: profile } = await sb.from('profiles').select('username').eq('user_id', session.user.id).single();
+                const { data: profile } = await sb.from('profiles').select('username, budget, initial_balance').eq('user_id', session.user.id).single();
                 currentUser = profile?.username || session.user.email.split('@')[0];
+                monthlyBudget = profile?.budget || 0;
+                openingBalance = profile?.initial_balance || 0;
                 document.getElementById('displayUsername').textContent = currentUser;
                 document.getElementById('welcomeUsername').textContent = currentUser;
                 await loadData();
@@ -1027,27 +1038,30 @@
             }
         }
 
+        async function setInitialBalance() {
+            const val = prompt("Enter your current bank balance to start your live statement:", openingBalance);
+            if (val !== null) {
+                openingBalance = parseFloat(val) || 0;
+                await sb.from('profiles').update({ initial_balance: openingBalance }).eq('user_id', (await sb.auth.getUser()).data.user.id);
+                updateStats();
+                renderExpenses();
+                showToast("Live balance synchronized");
+            }
+        }
+
         async function loadData() {
             const { data: transactions, error } = await sb
                 .from('transactions')
                 .select('*')
-                .order('date', { ascending: false });
+                .order('date', { ascending: true }); // Need ascending for running balance calculation
             
             if (error) {
                 console.error('Error loading data:', error);
                 return;
             }
-            expenses = transactions || [];
-            
-            const { data: profile } = await sb
-                .from('profiles')
-                .select('budget')
-                .single();
-            
-            monthlyBudget = profile?.budget || 0;
-            
-            renderExpenses();
+            expenses = (transactions || []).reverse(); // Store reversed for display (newest first)
             updateStats();
+            renderExpenses();
         }
 
         function showPage(p) { document.querySelectorAll('.auth-container, .dashboard-container').forEach(el => el.classList.add('hidden')); document.getElementById(p).classList.remove('hidden'); if (p === 'dashboardPage') setTimeout(initChart, 100); }
@@ -1111,6 +1125,9 @@
             document.getElementById('totalExpenses').textContent = formatCurrency(exp);
             document.getElementById('totalReceived').textContent = formatCurrency(inc);
             document.getElementById('totalSent').textContent = formatCurrency(exp);
+            
+            const liveBal = openingBalance + bal;
+            document.getElementById('runningLiveBalance').textContent = formatCurrency(liveBal);
 
             const rate = inc > 0 ? (bal / inc * 100) : 0;
             document.getElementById('savingsRate').textContent = rate.toFixed(0) + '%';
@@ -1153,23 +1170,66 @@
         }
 
         function renderExpenses() {
-            const list = document.getElementById('expensesList'); const q = document.getElementById('searchTerm').value.toLowerCase();
-            const filtered = expenses.filter(e => !q || (e.description && e.description.toLowerCase().includes(q)));
-            if (filtered.length === 0) { list.innerHTML = '<div style="text-align:center; padding:40px; color:#c5ced9;"><i class="fas fa-ghost" style="font-size:40px; margin-bottom:12px;"></i><p>Nothing found</p></div>'; return; }
-            list.innerHTML = filtered.map(e => `
-                <div class="transaction-item">
-                    <div class="cat-icon ${e.category || 'other'} ${e.type === 'income' ? 'income-source' : ''}"><i class="fas fa-${getCatIcon(e.category)}"></i></div>
-                    <div class="trans-info">
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <h4>${getCatName(e.category)}</h4>
-                            <span class="badge ${e.type === 'income' ? 'badge-success' : 'badge-danger'}" style="font-size: 8px; padding: 2px 6px;">${e.type === 'income' ? 'CREDIT' : 'DEBIT'}</span>
-                        </div>
-                        <p>${e.description || 'No notes'}</p>
-                    </div>
-                    <div class="trans-meta"><div class="trans-amount ${e.type}">${e.type === 'income' ? '+' : '-'}${formatCurrency(e.amount)}</div><div class="trans-date">${formatDate(e.date)}</div></div>
-                    <button class="btn-action" onclick="openDeleteModal('${e.id}')"><i class="fas fa-trash-alt"></i></button>
-                </div>
-            `).join('');
+            const list = document.getElementById('expensesList'); 
+            const q = document.getElementById('searchTerm').value.toLowerCase();
+            
+            // Calculate running balance
+            let currentRunning = openingBalance;
+            const sortedByDate = [...expenses].reverse(); // Oldest first for calculation
+            const withBalance = sortedByDate.map(e => {
+                if (e.type === 'income') currentRunning += e.amount;
+                else currentRunning -= e.amount;
+                return { ...e, running: currentRunning };
+            });
+
+            const filtered = withBalance.reverse().filter(e => !q || (e.description && e.description.toLowerCase().includes(q)));
+            
+            if (filtered.length === 0) { 
+                list.innerHTML = '<div style="text-align:center; padding:40px; color:#c5ced9;"><i class="fas fa-ghost" style="font-size:40px; margin-bottom:12px;"></i><p>Nothing found</p></div>'; 
+                return; 
+            }
+
+            list.innerHTML = `
+                <table class="statement-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Transaction</th>
+                            <th>Amount</th>
+                            <th>Balance</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${filtered.map(e => `
+                            <tr>
+                                <td style="width: 100px;">
+                                    <div style="font-size: 13px; font-weight: 700;">${new Date(e.date).toLocaleDateString('en-GB', {day: '2-digit', month: 'short'})}</div>
+                                    <div style="font-size: 10px; color: var(--gray-400);">${new Date(e.date).getFullYear()}</div>
+                                </td>
+                                <td>
+                                    <div style="display: flex; align-items: center; gap: 12px;">
+                                        <div class="cat-icon ${e.category || 'other'} ${e.type === 'income' ? 'income-source' : ''}" style="width: 32px; height: 32px; font-size: 14px; margin: 0;">
+                                            <i class="fas fa-${getCatIcon(e.category)}"></i>
+                                        </div>
+                                        <div>
+                                            <div style="font-size: 13px; font-weight: 700;">${getCatName(e.category)}</div>
+                                            <div style="font-size: 11px; color: var(--gray-400);">${e.description || 'General transaction'}</div>
+                                        </div>
+                                    </div>
+                                </td>
+                                <td style="text-align: right;">
+                                    <div class="trans-amount ${e.type}" style="font-size: 14px;">${e.type === 'income' ? '+' : '-'}${formatCurrency(e.amount)}</div>
+                                    <span class="badge ${e.type === 'income' ? 'badge-success' : 'badge-danger'}" style="font-size: 7px; padding: 1px 4px;">${e.type === 'income' ? 'CR' : 'DR'}</span>
+                                </td>
+                                <td style="text-align: right; width: 120px;">
+                                    <div style="font-size: 13px; font-weight: 800; color: var(--dark);">${formatCurrency(e.running)}</div>
+                                    <div style="font-size: 9px; font-weight: 700; color: var(--gray-400);">BALANCE</div>
+                                </td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
         }
 
         async function exportToCSV() { const h = 'Date,Type,Category,Description,Amount\n'; const b = expenses.map(e => `${e.date},${e.type},${e.category},"${e.description || ''}",${e.amount}`).join('\n'); const blob = new Blob([h + b], { type: 'text/csv' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'expenses.csv'; a.click(); }
