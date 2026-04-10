@@ -13,6 +13,12 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
     <style>
+        .badge { display: inline-block; padding: 4px 10px; border-radius: 50px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+        .badge-success { background: #e8fff6; color: #00d68f; }
+        .badge-danger { background: #fff0f3; color: #ff3d71; }
+        .glass-card { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+    </style>
+    <style>
         :root {
             --primary: #5d5dff;
             --success: #00d68f;
@@ -854,6 +860,16 @@
                     <div class="stat-label">Top Category</div>
                     <div class="stat-val" style="font-size: 20px;" id="topCategory">None</div>
                 </div>
+                <div class="stat-card" style="border: 2px solid var(--success); background: #f0fff4;">
+                    <div class="stat-label" style="color: var(--success);">Money Received</div>
+                    <div class="stat-val" style="font-size: 20px;" id="totalReceived">Rs.0.00</div>
+                    <div style="font-size: 10px; font-weight: 700; color: var(--success); margin-top: 4px;">↑ PAYMENTS IN</div>
+                </div>
+                <div class="stat-card" style="border: 2px solid var(--danger); background: #fff5f5;">
+                    <div class="stat-label" style="color: var(--danger);">Money Sent</div>
+                    <div class="stat-val" style="font-size: 20px;" id="totalSent">Rs.0.00</div>
+                    <div style="font-size: 10px; font-weight: 700; color: var(--danger); margin-top: 4px;">↓ PAYMENTS OUT</div>
+                </div>
             </section>
             <div class="main-grid">
                 <aside class="panel">
@@ -897,12 +913,22 @@
                             </div>
                             <div class="form-group"><label>Note</label><textarea id="expenseDescription"
                                     placeholder="What's this for?"
-                                    style="width: 100%; border-radius: 16px; border: 1px solid var(--gray-200); padding: 12px; font-family: inherit; font-size: 14px; min-height: 80px;"></textarea>
+                                    style="width: 100%; border-radius: 12px; border: 1px solid var(--gray-200); padding: 12px; font-family: inherit; font-size: 14px; min-height: 60px;"></textarea>
                             </div>
-                            <button type="submit" class="btn btn-primary">Record Entry</button>
+                            <div class="form-group" style="margin-top: 16px; background: #f8fafc; border-radius: 12px; padding: 16px; border: 1px solid var(--gray-200);">
+                                <label style="display: flex; justify-content: space-between; font-size: 11px; margin-bottom: 8px;">✨ Auto-Entry (Paste SMS)</label>
+                                <textarea id="smartParse" placeholder="E.g. Rs. 500.00 credited to account..." 
+                                    style="width: 100%; border-radius: 8px; border: 1px solid var(--gray-300); padding: 8px; font-family: inherit; font-size: 11px; min-height: 40px; background: white;"
+                                    oninput="parseSms()"></textarea>
+                            </div>
+                            <button type="submit" class="btn btn-primary" style="margin-top: 12px;">Add Transaction</button>
                         </form>
                         <div class="chart-container" style="height: 250px; margin-top: 32px;"><canvas
                                 id="categoryChart"></canvas></div>
+                        <div class="chart-container" style="height: 230px; margin-top: 32px; border-top: 1px dashed var(--gray-200); padding-top: 24px;">
+                            <h4 style="font-size: 11px; font-weight: 700; color: var(--gray-400); margin-bottom: 16px; text-transform: uppercase; letter-spacing: 0.5px;">Monthly Cash Flow</h4>
+                            <canvas id="cashFlowChart"></canvas>
+                        </div>
                     </div>
                 </aside>
                 <section class="panel">
@@ -985,7 +1011,7 @@
         window.supabaseClient = _supabase; 
         const sb = _supabase;
 
-        let currentUser = null; let expenses = []; let categoryChart = null; let monthlyBudget = 0;
+        let currentUser = null; let expenses = []; let categoryChart = null; let cashFlowChart = null; let monthlyBudget = 0;
         
         async function checkSession() {
             const { data: { session } } = await sb.auth.getSession();
@@ -1037,6 +1063,24 @@
             const ctx = document.getElementById('categoryChart').getContext('2d');
             if (categoryChart) categoryChart.destroy();
             categoryChart = new Chart(ctx, { type: 'doughnut', data: { labels: [], datasets: [{ data: [], backgroundColor: ['#5d5dff', '#00d68f', '#ff3d71', '#ffaa00', '#0ea5e9', '#d946ef', '#64748b'], borderWidth: 0 }] }, options: { cutout: '75%', plugins: { legend: { position: 'bottom', labels: { font: { family: 'Outfit', size: 11 } } } } } });
+            
+            const ctx2 = document.getElementById('cashFlowChart').getContext('2d');
+            if (cashFlowChart) cashFlowChart.destroy();
+            cashFlowChart = new Chart(ctx2, { 
+                type: 'bar', 
+                data: { 
+                    labels: ['Received', 'Sent'], 
+                    datasets: [{ 
+                        data: [0, 0], 
+                        backgroundColor: ['#00d68f', '#ff3d71'],
+                        borderRadius: 8
+                    }] 
+                }, 
+                options: { 
+                    plugins: { legend: { display: false } },
+                    scales: { y: { beginAtZero: true, grid: { display: false } }, x: { grid: { display: false } } }
+                } 
+            });
             updateStats();
         }
 
@@ -1065,6 +1109,8 @@
             document.getElementById('netBalance').textContent = formatCurrency(bal);
             document.getElementById('totalIncome').textContent = formatCurrency(inc);
             document.getElementById('totalExpenses').textContent = formatCurrency(exp);
+            document.getElementById('totalReceived').textContent = formatCurrency(inc);
+            document.getElementById('totalSent').textContent = formatCurrency(exp);
 
             const rate = inc > 0 ? (bal / inc * 100) : 0;
             document.getElementById('savingsRate').textContent = rate.toFixed(0) + '%';
@@ -1099,6 +1145,11 @@
                 categoryChart.data.datasets[0].data = Object.values(totals);
                 categoryChart.update();
             }
+
+            if (cashFlowChart) {
+                cashFlowChart.data.datasets[0].data = [inc, exp];
+                cashFlowChart.update();
+            }
         }
 
         function renderExpenses() {
@@ -1108,7 +1159,13 @@
             list.innerHTML = filtered.map(e => `
                 <div class="transaction-item">
                     <div class="cat-icon ${e.category || 'other'} ${e.type === 'income' ? 'income-source' : ''}"><i class="fas fa-${getCatIcon(e.category)}"></i></div>
-                    <div class="trans-info"><h4>${getCatName(e.category)}</h4><p>${e.description || 'No notes'}</p></div>
+                    <div class="trans-info">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <h4>${getCatName(e.category)}</h4>
+                            <span class="badge ${e.type === 'income' ? 'badge-success' : 'badge-danger'}" style="font-size: 8px; padding: 2px 6px;">${e.type === 'income' ? 'CREDIT' : 'DEBIT'}</span>
+                        </div>
+                        <p>${e.description || 'No notes'}</p>
+                    </div>
                     <div class="trans-meta"><div class="trans-amount ${e.type}">${e.type === 'income' ? '+' : '-'}${formatCurrency(e.amount)}</div><div class="trans-date">${formatDate(e.date)}</div></div>
                     <button class="btn-action" onclick="openDeleteModal('${e.id}')"><i class="fas fa-trash-alt"></i></button>
                 </div>
@@ -1130,6 +1187,32 @@
                 closeDeleteModal(); 
                 showToast('Removed'); 
             }
+        }
+
+        function parseSms() {
+            const text = document.getElementById('smartParse').value;
+            if (!text) return;
+
+            // Regex for amount (Rs. X or Rs X or ₹ X)
+            const amtMatch = text.match(/(?:Rs\.?|₹)\s?([\d,]+\.?\d*)/i);
+            if (amtMatch) {
+                document.getElementById('expenseAmount').value = amtMatch[1].replace(/,/g, '');
+            }
+
+            // Determine type
+            if (text.toLowerCase().includes('credited') || text.toLowerCase().includes('received')) {
+                setTransactionType('income');
+            } else if (text.toLowerCase().includes('debited') || text.toLowerCase().includes('spent') || text.toLowerCase().includes('paid')) {
+                setTransactionType('expense');
+            }
+
+            // Guess common categories
+            if (text.toLowerCase().includes('swiggy') || text.toLowerCase().includes('zomato')) document.getElementById('expenseCategory').value = 'food';
+            if (text.toLowerCase().includes('uber') || text.toLowerCase().includes('ola') || text.toLowerCase().includes('petrol')) document.getElementById('expenseCategory').value = 'travel';
+            if (text.toLowerCase().includes('recharge') || text.toLowerCase().includes('bill')) document.getElementById('expenseCategory').value = 'bills';
+            
+            // Auto-fill note
+            document.getElementById('expenseDescription').value = text.substring(0, 100);
         }
 
         document.addEventListener('DOMContentLoaded', async () => {
